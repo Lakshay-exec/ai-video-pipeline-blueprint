@@ -12,8 +12,10 @@ private_pack/
 *.mkv
 *.mov
 *.cube
-*.blend
-*.blend1
+
+# Node & Remotion
+remotion_studio/node_modules/
+remotion_studio/out/
 
 # Runtime caches & outputs
 work/

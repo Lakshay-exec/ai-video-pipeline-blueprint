@@ -1,22 +1,27 @@
 {
+  "channel_name": "DemoAnalyticalChannel",
   "fps": 30,
   "long_resolution": "1920x1080",
   "shorts_resolution": "1080x1920",
-  "lut_filename": "",
-  "font_filename": "DejaVuSans-Bold.ttf",
-  "target_lufs": -14.0,
-  "music_volume": 0.14,
-  "ducking_threshold": 0.02,
-  "shorts_safe_margins": {
-    "top": 140,
-    "bottom": 320,
-    "right": 140
+  "palette": {
+    "background_hex": "#000000",
+    "secondary_dark_hex": "#0D1117",
+    "primary_text_hex": "#FFFFFF",
+    "accent_green_hex": "#00E676"
   },
+  "target_lufs": -14.0,
+  "music_vibe_default": "dark_tech_investigative",
+  "music_volume": 0.14,
   "caption_style": {
     "words_per_group": 3,
-    "font_size": 22,
-    "primary_hex": "&H0000FFFF",
-    "outline_width": 3,
-    "margin_v": 340
+    "font_size": 68,
+    "primary_hex": "&H0076E600",
+    "base_hex": "&H00FFFFFF",
+    "outline_width": 5,
+    "margin_v": 380
+  },
+  "tts_params": {
+    "exaggeration": 0.45,
+    "cfg_weight": 0.38
   }
 }

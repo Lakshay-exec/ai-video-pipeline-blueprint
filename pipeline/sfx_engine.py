@@ -1,13 +1,9 @@
-import json
-import os
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
-
 import librosa
 import numpy as np
 import requests
-import soundfile as sf
 import torch
 from transformers import ClapModel, ClapProcessor
 
@@ -31,12 +27,6 @@ VIBE_QUERY_MAP = {
         "gain_db": -17.0,
         "max_dur": 0.6,
     },
-    "data_tick": {
-        "query": "mechanical switch tick",
-        "clap_positive": "clean subtle mechanical counter tick sound effect",
-        "gain_db": -18.0,
-        "max_dur": 0.5,
-    },
     "riser_swell": {
         "query": "cinematic tension riser",
         "clap_positive": "smooth cinematic tension riser swell building up, clean studio audio",
@@ -56,13 +46,11 @@ class VibeSFXEngine:
     def __init__(
         self,
         freesound_api_key: Optional[str],
-        private_sfx_dir: str = "/kaggle/input/private-studio-pack/sfx",
         cache_dir: str = "/kaggle/working/sfx_cache",
         use_clap_reranker: bool = True,
         device: str = "cuda:1",
     ):
         self.api_key = freesound_api_key
-        self.private_dir = Path(private_sfx_dir)
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.credits: List[Dict] = []
@@ -83,30 +71,14 @@ class VibeSFXEngine:
             self.clap_model = None
             torch.cuda.empty_cache()
 
-    def _check_local_vault(self, vibe_key: str) -> Optional[Dict]:
-        manifest_file = self.private_dir / "sfx_vibe_map.json"
-        if not manifest_file.is_file():
-            return None
-        data = json.loads(manifest_file.read_text(encoding="utf-8"))
-        entry = data.get("vibes", {}).get(vibe_key)
-        if entry:
-            local_file = self.private_dir / entry["file"]
-            if local_file.is_file():
-                return {
-                    "path": str(local_file),
-                    "gain_db": entry.get("gain_db", -14.0),
-                    "source": f"local:{entry['file']}",
-                }
-        return None
-
-    def _search_freesound_cc0(self, query: str, max_dur: float, limit: int = 5) -> List[Dict]:
+    def _search_freesound_cc0(self, query: str, max_dur: float, limit: int = 4) -> List[Dict]:
         if not self.api_key:
             return []
         url = "https://freesound.org/apiv2/search/text/"
         params = {
             "query": query,
             "filter": f'license:"Creative Commons 0" duration:[0.1 TO {max_dur}]',
-            "fields": "id,name,tags,duration,previews,license,username",
+            "fields": "id,name,duration,previews,license,username",
             "page_size": limit,
             "sort": "score",
             "token": self.api_key,
@@ -120,9 +92,9 @@ class VibeSFXEngine:
                 continue
             cached_mp3 = self.cache_dir / f"fs_{item['id']}.mp3"
             if not cached_mp3.is_file():
-                audio_res = requests.get(preview_url, timeout=30)
-                audio_res.raise_for_status()
-                cached_mp3.write_bytes(audio_res.content)
+                r = requests.get(preview_url, timeout=30)
+                r.raise_for_status()
+                cached_mp3.write_bytes(r.content)
             candidates.append({
                 "id": item["id"],
                 "name": item["name"],
@@ -140,83 +112,57 @@ class VibeSFXEngine:
             return candidates[0]
 
         prompts = [positive_prompt] + NEGATIVE_AUDIO_PROMPTS
-        best_item = None
-        best_score = -1e9
-
+        best_item, best_score = None, -1e9
         for cand in candidates:
             wav, _ = librosa.load(cand["path"], sr=48000, mono=True, duration=6.0)
             if len(wav) < 480:
                 continue
             inputs = self.clap_processor(
-                text=prompts, audios=[wav], sampling_rate=48000, return_tensors="pt", padding=True
+                text=prompts, audio=[wav], sampling_rate=48000, return_tensors="pt", padding=True
             ).to(self.device)
             with torch.no_grad():
-                outputs = self.clap_model(**inputs)
-                logits = outputs.logits_per_audio[0].softmax(dim=-1).cpu().numpy()
-
+                logits = self.clap_model(**inputs).logits_per_audio[0].softmax(dim=-1).cpu().numpy()
             pos_prob = float(logits[0])
             neg_max = float(np.max(logits[1:]))
-            net_score = pos_prob - neg_max
-
-            if pos_prob > neg_max and net_score > best_score:
-                best_score = net_score
+            if pos_prob > neg_max and (pos_prob - neg_max) > best_score:
+                best_score = pos_prob - neg_max
                 best_item = cand
-
         return best_item or candidates[0]
 
     def resolve_beat_sfx(self, beat: Dict) -> Optional[Dict]:
         cue = beat.get("sfx_cue")
         if not cue:
             return None
-
         vibe_key = cue.get("vibe", "clean_whoosh")
         preset = VIBE_QUERY_MAP.get(vibe_key, VIBE_QUERY_MAP["clean_whoosh"])
-        query = cue.get("search_query") or preset["query"]
-        clap_pos = cue.get("acoustic_prompt") or preset["clap_positive"]
-        gain_db = float(cue.get("gain_db", preset["gain_db"]))
-        max_dur = float(cue.get("max_duration_sec", preset["max_dur"]))
-
-        # 1. Try local private vault first
-        local_hit = self._check_local_vault(vibe_key)
-        if local_hit:
-            return local_hit
-
-        # 2. Fetch CC0 candidates from Freesound API v2 & rerank with CLAP
-        candidates = self._search_freesound_cc0(query=query, max_dur=max_dur, limit=5)
-        winner = self._rerank_with_clap(candidates, positive_prompt=clap_pos)
+        try:
+            candidates = self._search_freesound_cc0(preset["query"], preset["max_dur"], limit=4)
+        except Exception:
+            return None
+        winner = self._rerank_with_clap(candidates, preset["clap_positive"])
         if not winner:
             return None
-
-        self.credits.append({
-            "freesound_id": winner["id"],
-            "name": winner["name"],
-            "author": winner["username"],
-            "license": winner["license"],
-            "vibe": vibe_key,
-        })
+        self.credits.append(winner)
         return {
             "path": winner["path"],
             "duration": winner["duration"],
-            "gain_db": gain_db,
+            "gain_db": float(cue.get("gain_db", preset["gain_db"])),
             "placement": cue.get("placement", "beat_start"),
         }
 
     def save_credits(self, out_path: str = "/kaggle/working/CREDITS.txt"):
-        lines = ["Audio & Sound Effects Attribution Log (CC0 / Licensed)", "=" * 55]
+        lines = ["Audio & Sound Effects Attribution Log (CC0)", "=" * 45]
         seen = set()
         for c in self.credits:
-            key = c["freesound_id"]
-            if key in seen:
+            if c["id"] in seen:
                 continue
-            seen.add(key)
-            lines.append(f"- Freesound #{c['freesound_id']}: '{c['name']}' by {c['author']} ({c['license']})")
+            seen.add(c["id"])
+            lines.append(f"- Freesound #{c['id']}: '{c['name']}' by {c['username']} ({c['license']})")
         Path(out_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def detect_kick_beats(music_path: str) -> np.ndarray:
-    """Extracts low-frequency (<120 Hz) kick timestamps for rhythmic SFX alignment."""
     y, sr = librosa.load(music_path, sr=22050, mono=True)
-    # Simple low-pass emphasis via harmonic/percussive + spectral rolloff
     _, y_perc = librosa.effects.hpss(y)
     _, beat_frames = librosa.beat.beat_track(y=y_perc, sr=sr)
     return librosa.frames_to_time(beat_frames, sr=sr)
@@ -229,18 +175,13 @@ def mix_sfx_and_music(
     output_mp4: str,
     music_volume: float = 0.14,
 ):
-    """
-    Mixes normalized dialogue, sidechain-ducked background music, and timestamped SFX stems
-    with 15ms/40ms edge fades and -14 LUFS loudness normalization.
-    """
     inputs = ["-i", dialogue_video, "-stream_loop", "-1", "-i", music_path]
     filter_parts = [
-        "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[vox]",
-        f"[1:a]volume={music_volume}[bg_raw]",
-        "[bg_raw][vox]sidechaincompress=threshold=0.02:ratio=5:attack=20:release=250[bg_ducked]",
+        "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asplit=2[vox_sc][vox_mix]",
+        f"[1:a]aresample=48000,volume={music_volume}[bg_raw]",
+        "[bg_raw][vox_sc]sidechaincompress=threshold=0.02:ratio=5:attack=20:release=250[bg_ducked]",
     ]
-
-    mix_labels = ["[vox]", "[bg_ducked]"]
+    mix_labels = ["[vox_mix]", "[bg_ducked]"]
     for idx, ev in enumerate(sfx_events):
         in_idx = idx + 2
         inputs.extend(["-i", ev["path"]])
@@ -258,17 +199,17 @@ def mix_sfx_and_music(
 
     amix_in = "".join(mix_labels)
     filter_parts.append(
-        f"{amix_in}amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
-        "alimiter=limit=0.89[aout]"
+        f"{amix_in}amix=inputs={len(mix_labels)}:duration=first:normalize=0,alimiter=limit=0.89[aout]"
     )
-
-    cmd = [
-        "ffmpeg", "-y",
-        *inputs,
-        "-filter_complex", ";".join(filter_parts),
-        "-map", "0:v", "-map", "[aout]",
-        "-c:v", "copy",
-        "-c:a", "aac", "-b:a", "192k",
-        "-shortest", output_mp4,
-    ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            *inputs,
+            "-filter_complex", ";".join(filter_parts),
+            "-map", "0:v", "-map", "[aout]",
+            "-c:v", "copy",
+            "-c:a", "aac", "-ar", "48000", "-b:a", "192k",
+            "-shortest", output_mp4,
+        ],
+        check=True,
+    )

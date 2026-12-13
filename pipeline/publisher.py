@@ -60,7 +60,6 @@ def upload_video_to_youtube(
             videoId=video_id,
             media_body=MediaFileUpload(thumbnail_path, mimetype="image/jpeg"),
         ).execute()
-
     return video_id
 
 
@@ -71,38 +70,35 @@ def deliver_batch_to_telegram(
     long_video_id: str,
     thumbnail_path: str,
     shorts: List[Dict],
+    long_video_path: str = "",
 ):
     base_api = f"https://api.telegram.org/bot{tg_token}"
-
-    # 1. Send Thumbnail + Long Video private/unlisted preview link
     caption = (
-        f"Weekly Studio Batch Ready\n\n"
+        f"EliteMindset Batch Ready\n\n"
         f"Title: {plan['title']}\n"
         f"Thumbnail Hook: {plan.get('thumbnail_headline', '')}\n"
-        f"Long Video (Unlisted Preview): https://youtu.be/{long_video_id}\n"
+        f"YouTube Preview: https://youtu.be/{long_video_id}\n"
         f"Shorts Generated: {len(shorts)}"
     )
     if Path(thumbnail_path).is_file():
         with open(thumbnail_path, "rb") as f:
             requests.post(
                 f"{base_api}/sendPhoto",
-                data={
-                    "chat_id": chat_id,
-                    "caption": caption[:1020],
-                    "reply_markup": json.dumps({
-                        "inline_keyboard": [
-                            [
-                                {"text": "Confirm Batch", "callback_data": f"ack:{long_video_id}"},
-                                {"text": "Re-queue Topic", "callback_data": f"requeue:{long_video_id}"},
-                            ]
-                        ]
-                    }),
-                },
+                data={"chat_id": chat_id, "caption": caption[:1020]},
                 files={"photo": f},
                 timeout=60,
             )
 
-    # 2. Send each vertical Short directly as a playable video in Telegram
+    if long_video_id == "DRY_RUN_PREVIEW" and long_video_path and Path(long_video_path).is_file():
+        if Path(long_video_path).stat().st_size < 48 * 1024 * 1024:
+            with open(long_video_path, "rb") as vf:
+                requests.post(
+                    f"{base_api}/sendVideo",
+                    data={"chat_id": chat_id, "caption": "Dry Run: 16:9 Pro Multi-Cut Master", "supports_streaming": True},
+                    files={"video": vf},
+                    timeout=120,
+                )
+
     for s in shorts:
         p = Path(s["path"])
         if not p.is_file():
@@ -121,7 +117,6 @@ def deliver_batch_to_telegram(
 
 
 def schedule_daily_shorts(youtube, shorts: List[Dict], base_description: str) -> List[str]:
-    """Schedules 1 Short per day starting tomorrow at 16:00 local/UTC offset."""
     now = datetime.datetime.now(datetime.timezone.utc)
     ids = []
     for idx, s in enumerate(shorts):

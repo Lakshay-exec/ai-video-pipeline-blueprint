@@ -2,6 +2,7 @@ import math
 import subprocess
 from pathlib import Path
 from typing import Dict, List
+import numpy as np
 from faster_whisper import WhisperModel
 
 
@@ -22,20 +23,19 @@ def generate_word_pop_ass(
     ass_out_path: str,
     is_vertical: bool = True,
     words_per_group: int = 3,
-    accent_bgr: str = "&H0000FFFF",   # Yellow/Cyan in ASS &HBBGGRR format
-    base_bgr: str = "&H00FFFFFF",     # Pure white
-    outline_bgr: str = "&H00000000",  # Black outline
+    accent_bgr: str = "&H0076E600",
+    base_bgr: str = "&H00FFFFFF",
+    outline_bgr: str = "&H00000000",
     font_name: str = "DejaVu Sans",
-    device: str = "cuda",
+    device: str = "cpu",
 ) -> str:
-    """
-    Transcribes audio with word-level timestamps and writes an .ass subtitle file
-    where each spoken word highlights dynamically in accent_bgr with a subtle scale pop,
-    strictly respecting Shorts/16:9 safe margins from master_video_editor.md.
-    """
-    compute_type = "float16" if device == "cuda" else "int8"
-    model = WhisperModel("base", device=device, compute_type=compute_type)
-    segments, _ = model.transcribe(media_path, word_timestamps=True, beam_size=5)
+    model = WhisperModel("base", device="cpu", compute_type="int8")
+    pcm = subprocess.check_output([
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-i", media_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1",
+    ])
+    audio_np = np.frombuffer(pcm, dtype=np.float32).copy()
+    segments, _ = model.transcribe(audio_np, word_timestamps=True, beam_size=5)
 
     words: List[Dict] = []
     for seg in segments:
@@ -47,10 +47,9 @@ def generate_word_pop_ass(
                 words.append({"text": clean, "start": float(w.start), "end": float(w.end)})
 
     play_res_x, play_res_y = (1080, 1920) if is_vertical else (1920, 1080)
-    font_size = 64 if is_vertical else 52
-    # Shorts bottom safe margin >= 320px to clear YouTube title/description UI
-    margin_v = 360 if is_vertical else 75
-    margin_lr = 140 if is_vertical else 120
+    font_size = 68 if is_vertical else 52
+    margin_v = 380 if is_vertical else 75
+    margin_lr = 110 if is_vertical else 120
 
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -60,7 +59,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_name},{font_size},{base_bgr},{accent_bgr},{outline_bgr},&H66000000,-1,0,0,0,100,100,0,0,1,4,1,2,{margin_lr},{margin_lr},{margin_v},1
+Style: Default,{font_name},{font_size},{base_bgr},{accent_bgr},{outline_bgr},&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,{margin_lr},{margin_lr},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -82,7 +81,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 txt = token["text"].upper().replace("{", "").replace("}", "")
                 if j == active_idx:
                     styled_tokens.append(
-                        f"{{\c{accent_bgr}\fscx108\fscy108}}{txt}{{\c{base_bgr}\fscx100\fscy100}}"
+                        f"{{\\c{accent_bgr}\\fscx110\\fscy110}}{txt}{{\\c{base_bgr}\\fscx100\\fscy100}}"
                     )
                 else:
                     styled_tokens.append(txt)
@@ -95,10 +94,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 def burn_ass_captions(input_mp4: str, ass_path: str, output_mp4: str, use_nvenc: bool = True):
-    vcodec = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20"] if use_nvenc else ["-c:v", "libx264", "-crf", "20"]
     escaped_ass = ass_path.replace("\\", "/").replace(":", "\\:")
+    vcodec = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19"] if use_nvenc else ["-c:v", "libx264", "-crf", "19"]
     cmd = [
-        "ffmpeg", "-y",
+        "ffmpeg", "-y", "-loglevel", "error",
         "-i", input_mp4,
         "-vf", f"ass='{escaped_ass}'",
         *vcodec,
@@ -106,4 +105,8 @@ def burn_ass_captions(input_mp4: str, ass_path: str, output_mp4: str, use_nvenc:
         "-c:a", "copy",
         output_mp4,
     ]
-    subprocess.run(cmd, check=True)
+    res = subprocess.run(cmd)
+    if res.returncode != 0 and use_nvenc:
+        burn_ass_captions(input_mp4, ass_path, output_mp4, use_nvenc=False)
+    elif res.returncode != 0:
+        res.check_returncode()

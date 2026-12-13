@@ -1,3 +1,4 @@
+import gc
 import subprocess
 from pathlib import Path
 from typing import Dict, Optional
@@ -12,10 +13,6 @@ def synthesize_all_beats(
     exaggeration: float = 0.45,
     cfg_weight: float = 0.38,
 ) -> Dict:
-    """
-    Synthesizes per-beat narration WAVs using Chatterbox TTS zero-shot voice cloning
-    (with Kokoro/fallback support if voice_ref.wav is omitted) and measures exact durations.
-    """
     audio_dir = Path(work_dir) / "beat_audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
 
@@ -37,12 +34,11 @@ def synthesize_all_beats(
         wav_tensor = tts.generate(beat["narration"], **kwargs)
         sf.write(str(raw_wav), wav_tensor.squeeze().cpu().numpy(), tts.sr)
 
-        # Trim dead leading/trailing silence while preserving 0.18s natural breath tail
         subprocess.run(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
                 "-i", str(raw_wav),
-                "-af", "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,apad=pad_dur=0.18",
+                "-af", "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,apad=pad_dur=0.15",
                 "-ar", "48000", "-ac", "2",
                 str(clean_wav),
             ],
@@ -58,6 +54,7 @@ def synthesize_all_beats(
         cursor_sec += dur
 
     del tts
+    gc.collect()
     torch.cuda.empty_cache()
     plan["total_duration_sec"] = round(cursor_sec, 3)
     return plan

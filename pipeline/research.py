@@ -5,7 +5,6 @@ from duckduckgo_search import DDGS
 
 
 def gather_topic_research(topic: str, max_results: int = 5) -> Dict:
-    """Fetches real web sources and psychological/productivity insights for factual script grounding."""
     sources: List[Dict] = []
     queries = [
         f"{topic} psychology research study",
@@ -26,7 +25,7 @@ def gather_topic_research(topic: str, max_results: int = 5) -> Dict:
                     sources.append({
                         "title": r.get("title", ""),
                         "url": href,
-                        "summary": extracted[:900],
+                        "summary": extracted[:800],
                     })
                     if len(sources) >= max_results:
                         break
