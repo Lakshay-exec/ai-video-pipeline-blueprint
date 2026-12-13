@@ -1,0 +1,21 @@
+{
+  "notes": "Optional local CC0 sound pack inside /kaggle/input/private-studio-pack/sfx/",
+  "vibes": {
+    "tense_revelation": {
+      "file": "sub_impact_01.wav",
+      "gain_db": -13.0
+    },
+    "clean_whoosh": {
+      "file": "whoosh_soft_01.wav",
+      "gain_db": -14.0
+    },
+    "ui_pop": {
+      "file": "pop_minimal_01.wav",
+      "gain_db": -17.0
+    },
+    "data_tick": {
+      "file": "tick_mech_01.wav",
+      "gain_db": -18.0
+    }
+  }
+}

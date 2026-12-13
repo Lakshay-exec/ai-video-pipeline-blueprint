@@ -1,0 +1,25 @@
+# Secrets & local env
+.env
+*.env
+client_secret*.json
+token.json
+
+# Private studio assets & media
+private_pack/
+*.wav
+*.mp3
+*.mp4
+*.mkv
+*.mov
+*.cube
+*.blend
+*.blend1
+
+# Runtime caches & outputs
+work/
+output/
+sfx_cache/
+music_cache/
+__pycache__/
+*.pyc
+.DS_Store

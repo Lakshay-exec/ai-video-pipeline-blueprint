@@ -1,0 +1,16 @@
+torch>=2.2.0
+transformers>=4.45.0
+accelerate>=0.34.0
+qwen-vl-utils>=0.0.8
+diffusers>=0.30.0
+faster-whisper>=1.0.3
+librosa>=0.10.2
+soundfile>=0.12.1
+opencv-python-headless>=4.10.0
+Pillow>=10.4.0
+requests>=2.32.0
+beautifulsoup4>=4.12.3
+duckduckgo-search>=6.3.0
+google-api-python-client>=2.145.0
+google-auth-oauthlib>=1.2.1
+google-auth-httplib2>=0.2.0
